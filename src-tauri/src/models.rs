@@ -23,6 +23,7 @@ pub struct Person {
     pub last_contact_type: Option<String>,
     pub last_contact_date: Option<String>,
     pub created_at: String,
+    pub is_center: bool,
     #[sqlx(skip)]
     pub image_data: Option<String>,
 }

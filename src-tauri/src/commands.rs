@@ -7,7 +7,7 @@ use tauri::State;
 
 type Db<'a> = State<'a, SqlitePool>;
 
-const PERSON_COLUMNS: &str = "id, first_name, last_name, nickname, birth_date, known_since, address, employer, note, color, gender, image_path, image_crop_x, image_crop_y, image_crop_radius, lat, lon, geocoded_at, last_contact_type, last_contact_date, created_at";
+const PERSON_COLUMNS: &str = "id, first_name, last_name, nickname, birth_date, known_since, address, employer, note, color, gender, image_path, image_crop_x, image_crop_y, image_crop_radius, lat, lon, geocoded_at, last_contact_type, last_contact_date, created_at, is_center";
 
 fn attach_image(mut person: Person) -> Person {
     if let Some(path) = &person.image_path {
@@ -92,6 +92,16 @@ pub async fn update_person(db: Db<'_>, payload: UpdatePerson) -> Result<Person, 
 pub async fn delete_person(db: Db<'_>, id: i64) -> Result<(), String> {
     // Beziehungen werden durch ON DELETE CASCADE automatisch mitgelöscht.
     sqlx::query("DELETE FROM people WHERE id = ?")
+        .bind(id)
+        .execute(db.inner())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_center_person(db: Db<'_>, id: Option<i64>) -> Result<(), String> {
+    sqlx::query("UPDATE people SET is_center = CASE WHEN id = ? THEN 1 ELSE 0 END")
         .bind(id)
         .execute(db.inner())
         .await

@@ -7,7 +7,8 @@ use commands::{
     add_contact_event, add_family_member, add_person, add_relationship, delete_contact_event,
     delete_person, delete_person_image, delete_relationship, geocode_person, get_family, get_graph,
     list_contact_events, list_people, list_relationships, remove_family_member,
-    swap_relationship_direction, update_person, update_relationship, upload_person_image,
+    set_center_person, swap_relationship_direction, update_person, update_relationship,
+    upload_person_image,
 };
 use tauri::Manager;
 
@@ -43,6 +44,7 @@ pub fn run() {
             list_contact_events,
             add_contact_event,
             delete_contact_event,
+            set_center_person,
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten der Tauri-App");
