@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import cytoscape from "cytoscape";
-  import { displayName, placeholderFor, reciprocalKind } from "./api.js";
+  import { displayName, placeholderFor, reciprocalKind, directionalKinds } from "./api.js";
 
   // Props (Svelte 5 runes)
   let { people = [], relationships = [], selectedPersonId = null, centerPersonId = null, onNodeClick = () => {}, onEdgeClick = () => {}, onCanvasClick = () => {}, connectMode = false, onConnectTarget = () => {} } = $props();
@@ -10,25 +10,6 @@
   let cy;
   let pendingSource = null; // erste Person beim Verbinden-Modus
   let initialCenterDone = false; // Hauptperson wird nur beim allerersten Layout-Settle zentriert
-
-  // kinds, bei denen from_id -> to_id eine Richtung bedeutet
-  // (z.B. "Tochter": from_id ist die Tochter von to_id). Muss zu EdgeForm.svelte passen.
-  const directionalKinds = new Set([
-    "Bruder",
-    "Ehefrau",
-    "Ehemann",
-    "Enkel",
-    "Enkelin",
-    "Ex-Ehefrau",
-    "Ex-Ehemann",
-    "Oma",
-    "Onkel",
-    "Opa",
-    "Schwester",
-    "Sohn",
-    "Tante",
-    "Tochter",
-  ]);
 
   function buildElements() {
     const nodes = people.map((p) => ({
