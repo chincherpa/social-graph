@@ -1,7 +1,23 @@
 # Hauptperson (Center) — Design
 
 **Datum:** 2026-07-03
-**Status:** Approved
+**Status:** Approved — implementiert, mit Abweichungen (siehe Hinweis unten)
+
+> **Hinweis (nach Implementierung):** Zwei Details wurden während der
+> Implementierung geändert, weil die hier beschriebene Variante nachweislich
+> nicht funktionierte (siehe Review-Historie in
+> `.superpowers/sdd/task-3-report.md`):
+> - Der goldene **Doppel-Rahmen** (`border-style: double`) kollidierte mit
+>   dem gelben Selektions-Rahmen (Cytoscape kennt keine CSS-Spezifität —
+>   die zuletzt definierte Regel gewinnt vollständig für gemeinsame
+>   `border-*`-Properties). Stattdessen wird ein `overlay-color`/
+>   `overlay-opacity`-Halo verwendet, der auf einem eigenen Style-Kanal
+>   liegt und so wirklich gleichzeitig mit der Selektion sichtbar ist.
+> - Die Zentrierung per `$effect` + `cy.center()` lief dem laufenden
+>   `cose`-Layout (mit `animate: true`) davon und wurde von dessen
+>   internen `fit()`-Aufrufen überschrieben. Stattdessen hängt die
+>   Zentrierung jetzt an `layout.one("layoutstop", …)`, feuert also erst,
+>   nachdem das Layout sich beruhigt hat.
 
 ## Ziel
 

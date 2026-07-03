@@ -387,6 +387,19 @@ git commit -m "feat: add Hauptperson toggle button in person detail panel"
 
 ## Task 3: Graph Visual Marker + Initial Auto-Centering
 
+> **Superseded by implementation:** Steps 3-4 below describe the originally
+> planned `border-style: double` marker and `$effect`-based centering. Both
+> were changed during implementation after task review found they didn't
+> actually work: the border collided with `node:selected`'s border (last
+> style rule wins outright in Cytoscape, no CSS specificity), and the
+> `$effect`'s `cy.center()` call raced the animated `cose` layout's own
+> internal `fit()` calls and lost. The shipped code instead uses an
+> `overlay-color`/`overlay-opacity` marker and hooks centering to
+> `layout.one("layoutstop", …)` inside `render()`, gated on
+> `people.length > 0` so a throwaway pre-data render can't consume the
+> one-shot attempt. See `.superpowers/sdd/task-3-report.md` for the full
+> fix history, and `src/lib/Graph.svelte` for the actual code.
+
 **Files:**
 - Modify: `src/lib/Graph.svelte`
 
