@@ -1,5 +1,5 @@
 <script>
-  import { displayName, placeholderFor } from "./api.js";
+  import { displayName, placeholderFor, setCenterPerson } from "./api.js";
   import PersonForm from "./PersonForm.svelte";
   import FamilyPanel from "./FamilyPanel.svelte";
   import RelationsPanel from "./RelationsPanel.svelte";
@@ -30,6 +30,11 @@
     editing = false;
   }
 
+  async function toggleCenter() {
+    await setCenterPerson(person.is_center ? null : person.id);
+    await onChange();
+  }
+
   function onKeydown(e) {
     if (e.key === "Escape") onClose();
   }
@@ -52,6 +57,9 @@
         <div class="header">
           <h2>{displayName(person)}</h2>
           <div class="header-actions">
+            <button class="center-btn" class:active={person.is_center} onclick={toggleCenter}>
+              {person.is_center ? "★ Hauptperson" : "☆ Als Hauptperson"}
+            </button>
             <button class="edit-btn" onclick={() => (editing = true)}>✎ Bearbeiten</button>
             <button class="close" onclick={onClose} aria-label="Schließen">×</button>
           </div>
@@ -152,6 +160,20 @@
     color: #1d4ed8;
     cursor: pointer;
     font-size: 0.8rem;
+  }
+  .center-btn {
+    padding: 0.4rem 0.7rem;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #64748b;
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  .center-btn.active {
+    border-color: #eab308;
+    background: #fef9c3;
+    color: #a16207;
   }
   .close {
     border: none;

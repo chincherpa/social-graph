@@ -26,6 +26,7 @@
   const peopleById = $derived(new Map(people.map((p) => [p.id, p])));
   const selectedPerson = $derived(people.find((p) => p.id === selectedPersonId) ?? null);
   const selectedEdge = $derived(relationships.find((r) => r.id === selectedEdgeId) ?? null);
+  const centerPersonId = $derived(people.find((p) => p.is_center)?.id ?? null);
 
   async function refresh() {
     try {
@@ -194,6 +195,7 @@
           {people}
           {relationships}
           {selectedPersonId}
+          {centerPersonId}
           {connectMode}
           onNodeClick={handleNodeClick}
           onEdgeClick={handleEdgeClick}

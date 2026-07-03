@@ -273,3 +273,9 @@ export function deleteContactEvent(eventId) {
 export function getGraph() {
   return invoke("get_graph");
 }
+
+// ---------- Hauptperson ----------
+
+export function setCenterPerson(id) {
+  return invoke("set_center_person", { id });
+}
