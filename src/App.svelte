@@ -5,6 +5,7 @@
   import PersonForm from "./lib/PersonForm.svelte";
   import PersonModal from "./lib/PersonModal.svelte";
   import EdgeForm from "./lib/EdgeForm.svelte";
+  import UpcomingPanel from "./lib/UpcomingPanel.svelte";
   import * as api from "./lib/api.js";
 
   let people = $state([]);
@@ -13,6 +14,7 @@
   let selectedPersonId = $state(null); // für Edit-Panel
   let selectedEdgeId = $state(null);
   let showNewPersonForm = $state(false);
+  let showUpcoming = $state(false);
 
   let view = $state("graph"); // "graph" | "map"
 
@@ -42,13 +44,22 @@
   function handleNodeClick(id) {
     selectedEdgeId = null;
     showNewPersonForm = false;
+    showUpcoming = false;
     selectedPersonId = id;
   }
 
   function openNewPerson() {
     selectedPersonId = null;
     selectedEdgeId = null;
+    showUpcoming = false;
     showNewPersonForm = true;
+  }
+
+  function toggleUpcoming() {
+    showUpcoming = !showUpcoming;
+    selectedPersonId = null;
+    selectedEdgeId = null;
+    showNewPersonForm = false;
   }
 
   async function savePerson(payload) {
@@ -81,6 +92,7 @@
   function handleEdgeClick(relId) {
     selectedPersonId = null;
     showNewPersonForm = false;
+    showUpcoming = false;
     selectedEdgeId = relId;
   }
 
@@ -90,6 +102,7 @@
     selectedPersonId = null;
     selectedEdgeId = null;
     showNewPersonForm = false;
+    showUpcoming = false;
   }
 
   async function handleConnectTarget(id) {
@@ -152,6 +165,7 @@
     selectedPersonId = null;
     selectedEdgeId = null;
     showNewPersonForm = false;
+    showUpcoming = false;
   }
 </script>
 
@@ -162,6 +176,7 @@
       <button class:active={view === "graph"} onclick={() => (view = "graph")}>Graph</button>
       <button class:active={view === "map"} onclick={() => (view = "map")}>Karte</button>
       <button onclick={openNewPerson}>+ Person</button>
+      <button class:active={showUpcoming} onclick={toggleUpcoming}>Termine</button>
       <button class:active={connectMode} onclick={toggleConnectMode}>
         {connectMode ? (connectSource !== null ? "Zweite Person wählen…" : "Erste Person wählen…") : "Verbinden"}
       </button>
@@ -190,10 +205,16 @@
       {/if}
     </div>
 
-    {#if showNewPersonForm || selectedEdge}
+    {#if showNewPersonForm || selectedEdge || showUpcoming}
       <div class="sidebar">
         {#if showNewPersonForm}
           <PersonForm onSave={savePerson} onClose={() => (showNewPersonForm = false)} />
+        {:else if showUpcoming}
+          <UpcomingPanel
+            {people}
+            onSelectPerson={handleNodeClick}
+            onClose={() => (showUpcoming = false)}
+          />
         {:else if selectedEdge}
           <EdgeForm
             relationship={selectedEdge}
