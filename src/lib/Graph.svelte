@@ -4,11 +4,12 @@
   import { displayName, placeholderFor, reciprocalKind } from "./api.js";
 
   // Props (Svelte 5 runes)
-  let { people = [], relationships = [], selectedPersonId = null, onNodeClick = () => {}, onEdgeClick = () => {}, onCanvasClick = () => {}, connectMode = false, onConnectTarget = () => {} } = $props();
+  let { people = [], relationships = [], selectedPersonId = null, centerPersonId = null, onNodeClick = () => {}, onEdgeClick = () => {}, onCanvasClick = () => {}, connectMode = false, onConnectTarget = () => {} } = $props();
 
   let container;
   let cy;
   let pendingSource = null; // erste Person beim Verbinden-Modus
+  let initialCenterDone = false; // Hauptperson wird nur beim allerersten Layout-Settle zentriert
 
   // kinds, bei denen from_id -> to_id eine Richtung bedeutet
   // (z.B. "Tochter": from_id ist die Tochter von to_id). Muss zu EdgeForm.svelte passen.
@@ -37,6 +38,7 @@
         color: p.color,
         shape: p.gender === "m" ? "rectangle" : p.gender === "w" ? "ellipse" : "round-rectangle",
         avatar: p.image_data || placeholderFor(p.gender),
+        isCenter: p.is_center,
       },
     }));
     const edges = relationships.map((r) => ({
@@ -59,7 +61,15 @@
     if (!cy) return;
     cy.elements().remove();
     cy.add(buildElements());
-    cy.layout({ name: "cose", animate: true, padding: 40 }).run();
+    const layout = cy.layout({ name: "cose", animate: true, padding: 40 });
+    layout.one("layoutstop", () => {
+      if (initialCenterDone || people.length === 0) return;
+      initialCenterDone = true;
+      if (centerPersonId == null) return;
+      const node = cy.getElementById(String(centerPersonId));
+      if (node.length) cy.center(node);
+    });
+    layout.run();
   }
 
   onMount(() => {
@@ -94,6 +104,14 @@
             width: 69,
             height: 69,
             "z-index": 999,
+          },
+        },
+        {
+          selector: "node[?isCenter]",
+          style: {
+            "overlay-color": "#eab308",
+            "overlay-opacity": 0.35,
+            "overlay-padding": 6,
           },
         },
         {
