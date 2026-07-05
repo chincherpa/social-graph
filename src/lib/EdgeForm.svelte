@@ -28,6 +28,8 @@
     "Ex-Ehefrau",
     "Ex-Ehemann",
     "Ex-Partner",
+    "Ex-Freundin",
+    "Ex-Freund",
     "Familie",
     "Freund",
     "kennt",
