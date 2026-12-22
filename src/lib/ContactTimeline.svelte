@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from "svelte";
   import {
     contactTypes,
     contactTypeLabel,
@@ -7,6 +8,7 @@
     addContactEvent,
     deleteContactEvent,
   } from "./api.js";
+  import { formatDate, todayIso } from "./dates.js";
 
   let { person, onChange = () => {} } = $props();
 
@@ -14,34 +16,30 @@
   let expanded = $state(false);
   let adding = $state(false);
   let pendingType = $state(null);
-  let pendingDate = $state(today());
+  let pendingDate = $state(todayIso());
   let pendingNote = $state("");
+  let error = $state("");
 
-  // Events neu laden, sobald sich die Person ändert.
-  $effect(() => {
-    person?.id;
-    expanded = false;
-    resetAdd();
-    load();
-  });
+  // Die Komponente wird pro Person neu erzeugt, einmal laden genügt daher.
+  onMount(() => run(load));
 
-  function today() {
-    return new Date().toISOString().slice(0, 10);
-  }
-
-  function fmtDate(d) {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("de-DE");
+  async function run(action) {
+    try {
+      error = "";
+      await action();
+    } catch (e) {
+      error = String(e);
+    }
   }
 
   async function load() {
-    events = person?.id ? await listContactEvents(person.id) : [];
+    events = await listContactEvents(person.id);
   }
 
   function resetAdd() {
     adding = false;
     pendingType = null;
-    pendingDate = today();
+    pendingDate = todayIso();
     pendingNote = "";
   }
 
@@ -49,22 +47,26 @@
     expanded = true;
     adding = true;
     pendingType = null;
-    pendingDate = today();
+    pendingDate = todayIso();
     pendingNote = "";
   }
 
   async function saveEvent() {
     if (!pendingType || !pendingDate) return;
-    await addContactEvent(person.id, pendingType, pendingDate, pendingNote.trim());
-    resetAdd();
-    await load();
-    onChange();
+    await run(async () => {
+      await addContactEvent(person.id, pendingType, pendingDate, pendingNote.trim());
+      resetAdd();
+      await load();
+      await onChange();
+    });
   }
 
   async function removeEvent(id) {
-    await deleteContactEvent(id);
-    await load();
-    onChange();
+    await run(async () => {
+      await deleteContactEvent(id);
+      await load();
+      await onChange();
+    });
   }
 
   let latest = $derived(events[0] ?? null);
@@ -75,7 +77,7 @@
     <span class="summary-text">
       {#if latest}
         {contactTypeIcon(latest.contact_type)}
-        {contactTypeLabel(latest.contact_type)} – {fmtDate(latest.contact_date)}
+        {contactTypeLabel(latest.contact_type)} – {formatDate(latest.contact_date)}
       {:else}
         —
       {/if}
@@ -93,6 +95,10 @@
       {/if}
     </span>
   </div>
+
+  {#if error}
+    <span class="error-text">{error}</span>
+  {/if}
 
   {#if adding}
     <div class="add-form">
@@ -131,7 +137,7 @@
           <div class="event-body">
             <div class="event-head">
               <span class="event-label">{contactTypeLabel(ev.contact_type)}</span>
-              <span class="event-date">{fmtDate(ev.contact_date)}</span>
+              <span class="event-date">{formatDate(ev.contact_date)}</span>
               <button class="del-btn" onclick={() => removeEvent(ev.id)} aria-label="Löschen">×</button>
             </div>
             {#if ev.note}
@@ -145,6 +151,10 @@
 </div>
 
 <style>
+  .error-text {
+    color: #b91c1c;
+    font-size: 0.8rem;
+  }
   .timeline {
     display: flex;
     flex-direction: column;

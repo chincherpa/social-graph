@@ -1,5 +1,6 @@
 <script>
-  import { displayName, placeholderFor, setCenterPerson } from "./api.js";
+  import { displayName, placeholderFor } from "./api.js";
+  import { formatDate } from "./dates.js";
   import PersonForm from "./PersonForm.svelte";
   import FamilyPanel from "./FamilyPanel.svelte";
   import RelationsPanel from "./RelationsPanel.svelte";
@@ -14,105 +15,101 @@
     onDelete = () => {},
     onClose = () => {},
     onChange = () => {},
+    onSetCenter = () => {},
     onSelectPerson = () => {},
     onSelectEdge = () => {},
   } = $props();
 
   let editing = $state(false);
-
-  $effect(() => {
-    person?.id;
-    editing = false;
-  });
+  let pressedOnOverlay = false;
 
   async function handleSave(payload) {
-    await onSave(payload);
-    editing = false;
+    if (await onSave(payload)) editing = false;
   }
 
-  async function toggleCenter() {
-    await setCenterPerson(person.is_center ? null : person.id);
-    await onChange();
+  // Nur schließen, wenn der Klick auch auf dem Hintergrund begonnen hat. Sonst würde
+  // Textmarkieren, das außerhalb des Modals endet, ungespeicherte Eingaben verwerfen.
+  function onOverlayClick(e) {
+    if (pressedOnOverlay && e.target === e.currentTarget) onClose();
   }
 
   function onKeydown(e) {
     if (e.key === "Escape") onClose();
   }
-
-  function fmtDate(d) {
-    if (!d) return null;
-    return new Date(d).toLocaleDateString("de-DE");
-  }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
-{#if person}
-  <div class="overlay" onclick={onClose}>
-    <div class="modal" onclick={(e) => e.stopPropagation()}>
-      {#if editing}
-        <button class="close" onclick={onClose} aria-label="Schließen">×</button>
-        <PersonForm {person} onSave={handleSave} {onDelete} onClose={() => (editing = false)} />
-      {:else}
-        <div class="header">
-          <h2>{displayName(person)}</h2>
-          <div class="header-actions">
-            <button class="center-btn" class:active={person.is_center} onclick={toggleCenter}>
-              {person.is_center ? "★ Hauptperson" : "☆ Als Hauptperson"}
-            </button>
-            <button class="edit-btn" onclick={() => (editing = true)}>✎ Bearbeiten</button>
-            <button class="close" onclick={onClose} aria-label="Schließen">×</button>
-          </div>
+<!-- Schließen per Tastatur läuft über Escape (svelte:window) und den ×-Button. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div
+  class="overlay"
+  onpointerdown={(e) => (pressedOnOverlay = e.target === e.currentTarget)}
+  onclick={onOverlayClick}
+>
+  <div class="modal" role="dialog" aria-modal="true" aria-label={displayName(person)}>
+    {#if editing}
+      <button class="close" onclick={onClose} aria-label="Schließen">×</button>
+      <PersonForm {person} onSave={handleSave} {onDelete} {onChange} onClose={() => (editing = false)} />
+    {:else}
+      <div class="header">
+        <h2>{displayName(person)}</h2>
+        <div class="header-actions">
+          <button class="center-btn" class:active={person.is_center} onclick={() => onSetCenter(person.is_center ? null : person.id)}>
+            {person.is_center ? "★ Hauptperson" : "☆ Als Hauptperson"}
+          </button>
+          <button class="edit-btn" onclick={() => (editing = true)}>✎ Bearbeiten</button>
+          <button class="close" onclick={onClose} aria-label="Schließen">×</button>
         </div>
+      </div>
 
-        <div class="view">
-          <img
-            src={person.image_data ?? placeholderFor(person.gender)}
-            alt={displayName(person)}
-            class="avatar"
-            style="border-color:{person.color}"
-          />
+      <div class="view">
+        <img
+          src={person.image_data ?? placeholderFor(person.gender)}
+          alt={displayName(person)}
+          class="avatar"
+          style="border-color:{person.color}"
+        />
 
-          <dl>
-            <dt>Vorname</dt>
-            <dd>{person.first_name ?? "—"}</dd>
-            <dt>Nachname</dt>
-            <dd>{person.last_name}</dd>
-            {#if person.nickname}
-              <dt>Spitzname</dt>
-              <dd>{person.nickname}</dd>
-            {/if}
-            <dt>Geschlecht</dt>
-            <dd>{person.gender === "m" ? "männlich" : person.gender === "w" ? "weiblich" : "—"}</dd>
-            <dt>Geburtsdatum</dt>
-            <dd>{fmtDate(person.birth_date) ?? "—"}</dd>
-            <dt>Kennengelernt am</dt>
-            <dd>{fmtDate(person.known_since) ?? "—"}</dd>
-            <dt>Zuletzt kontaktiert</dt>
-            <dd>
-              <ContactTimeline {person} {onChange} />
-            </dd>
-            {#if person.address}
-              <dt>Adresse</dt>
-              <dd>{person.address}</dd>
-            {/if}
-            {#if person.employer}
-              <dt>Arbeitgeber</dt>
-              <dd>{person.employer}</dd>
-            {/if}
-            {#if person.note}
-              <dt>Notiz</dt>
-              <dd class="note">{person.note}</dd>
-            {/if}
-          </dl>
-        </div>
+        <dl>
+          <dt>Vorname</dt>
+          <dd>{person.first_name ?? "—"}</dd>
+          <dt>Nachname</dt>
+          <dd>{person.last_name}</dd>
+          {#if person.nickname}
+            <dt>Spitzname</dt>
+            <dd>{person.nickname}</dd>
+          {/if}
+          <dt>Geschlecht</dt>
+          <dd>{person.gender === "m" ? "männlich" : person.gender === "w" ? "weiblich" : "—"}</dd>
+          <dt>Geburtsdatum</dt>
+          <dd>{formatDate(person.birth_date)}</dd>
+          <dt>Kennengelernt am</dt>
+          <dd>{formatDate(person.known_since)}</dd>
+          <dt>Zuletzt kontaktiert</dt>
+          <dd>
+            <ContactTimeline {person} {onChange} />
+          </dd>
+          {#if person.address}
+            <dt>Adresse</dt>
+            <dd>{person.address}</dd>
+          {/if}
+          {#if person.employer}
+            <dt>Arbeitgeber</dt>
+            <dd>{person.employer}</dd>
+          {/if}
+          {#if person.note}
+            <dt>Notiz</dt>
+            <dd class="note">{person.note}</dd>
+          {/if}
+        </dl>
+      </div>
 
-        <FamilyPanel {person} {people} onChange={onChange} />
-        <RelationsPanel {person} {relationships} {peopleById} {onSelectPerson} {onSelectEdge} />
-      {/if}
-    </div>
+      <FamilyPanel {person} {people} onChange={onChange} />
+      <RelationsPanel {person} {relationships} {peopleById} {onSelectPerson} {onSelectEdge} />
+    {/if}
   </div>
-{/if}
+</div>
 
 <style>
   .overlay {

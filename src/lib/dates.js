@@ -8,8 +8,23 @@ function parseDate(str) {
   const year = Number(m[1]);
   const month = Number(m[2]);
   const day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  // Tag 0 des Folgemonats = letzter Tag des Monats
+  if (month < 1 || month > 12 || day < 1 || day > new Date(year, month, 0).getDate()) return null;
   return { year, month, day };
+}
+
+// Heutiges Datum als 'YYYY-MM-DD' in lokaler Zeit. toISOString() wäre UTC und
+// lieferte hierzulande kurz nach Mitternacht noch den Vortag.
+export function todayIso(now = new Date()) {
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${m}-${d}`;
+}
+
+// 'YYYY-MM-DD' -> 'T.M.JJJJ', "—" bei fehlendem/ungültigem Datum.
+export function formatDate(str) {
+  const date = parseDate(str);
+  return date ? `${date.day}.${date.month}.${date.year}` : "—";
 }
 
 // Nächstes Vorkommen von Monat/Tag ab heute (heute zählt als kommend).
@@ -73,7 +88,7 @@ export function getUpcomingEvents(people, now = new Date()) {
         icon: "🤝",
         nextDate: next,
         days: daysUntil(next, today),
-        extra: years > 0 ? `${years} Jahre bekannt` : null,
+        extra: years > 0 ? `${years} ${years === 1 ? "Jahr" : "Jahre"} bekannt` : null,
       });
     }
   }

@@ -1,11 +1,14 @@
 <script>
-  let { imageFile, oncropconfirm = () => {}, oncropcancel = () => {} } = $props();
+  let { imageFile, oncropconfirm = () => {}, oncropcancel = () => {}, oncroperror = () => {} } = $props();
 
   const CANVAS_SIZE = 300;
   const RADIUS = 80;
+  const OUTPUT_SIZE = 512;
 
   let canvas;
   let dragging = false;
+  // Einpassung des Bildes in den Canvas (Seitenverhältnis bleibt erhalten)
+  let fit = { scale: 1, x: 0, y: 0 };
   let circleX = $state(CANVAS_SIZE / 2);
   let circleY = $state(CANVAS_SIZE / 2);
   let img = null;
@@ -18,8 +21,15 @@
     const loaded = new Image();
     loaded.onload = () => {
       img = loaded;
+      const scale = Math.min(CANVAS_SIZE / img.naturalWidth, CANVAS_SIZE / img.naturalHeight);
+      fit = {
+        scale,
+        x: (CANVAS_SIZE - img.naturalWidth * scale) / 2,
+        y: (CANVAS_SIZE - img.naturalHeight * scale) / 2,
+      };
       draw();
     };
+    loaded.onerror = () => oncroperror("Bild konnte nicht gelesen werden");
     loaded.src = url;
     return () => URL.revokeObjectURL(url);
   });
@@ -35,7 +45,7 @@
     if (!canvas || !img) return;
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-    ctx.drawImage(img, 0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.drawImage(img, fit.x, fit.y, img.naturalWidth * fit.scale, img.naturalHeight * fit.scale);
 
     ctx.fillStyle = "rgba(0,0,0,0.5)";
     ctx.beginPath();
@@ -77,8 +87,28 @@
     dragging = false;
   }
 
+  // Schneidet das umschließende Quadrat des Kreises aus dem Originalbild aus.
+  // Quadratisch, weil Personen im Graph auch eckig dargestellt werden.
   function confirm() {
-    oncropconfirm({ x: Math.round(circleX), y: Math.round(circleY), radius: RADIUS });
+    if (!img) return;
+    const out = document.createElement("canvas");
+    out.width = out.height = OUTPUT_SIZE;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#ffffff"; // JPEG kennt keine Transparenz
+    ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+    const k = OUTPUT_SIZE / (2 * RADIUS);
+    ctx.drawImage(
+      img,
+      (fit.x - (circleX - RADIUS)) * k,
+      (fit.y - (circleY - RADIUS)) * k,
+      img.naturalWidth * fit.scale * k,
+      img.naturalHeight * fit.scale * k,
+    );
+    out.toBlob(
+      (blob) => (blob ? oncropconfirm(blob) : oncroperror("Bild konnte nicht zugeschnitten werden")),
+      "image/jpeg",
+      0.9,
+    );
   }
 </script>
 

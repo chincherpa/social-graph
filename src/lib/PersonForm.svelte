@@ -1,37 +1,38 @@
 <script>
+  import { untrack } from "svelte";
   import { uploadPersonImage, deletePersonImage, placeholderFor } from "./api.js";
+  import ConfirmButton from "./ConfirmButton.svelte";
   import ImageCropTool from "./ImageCropTool.svelte";
 
-  let { person = null, onSave = () => {}, onDelete = () => {}, onClose = () => {} } = $props();
+  let { person = null, onSave = () => {}, onDelete = () => {}, onChange = () => {}, onClose = () => {} } = $props();
 
-  let firstName = $state(person?.first_name ?? "");
-  let lastName = $state(person?.last_name ?? "");
-  let nickname = $state(person?.nickname ?? "");
-  let birthDate = $state(person?.birth_date ?? "");
-  let knownSince = $state(person?.known_since ?? "");
-  let address = $state(person?.address ?? "");
-  let employer = $state(person?.employer ?? "");
-  let note = $state(person?.note ?? "");
-  let color = $state(person?.color ?? "#3b82f6");
-  let gender = $state(person?.gender ?? null);
+  // Nur Startwerte: Das Formular wird pro Person neu erzeugt. Ein Refresh im Hintergrund
+  // (z.B. nach einem Foto-Upload) darf ungespeicherte Eingaben nicht überschreiben.
+  const initial = untrack(() => person);
+  let firstName = $state(initial?.first_name ?? "");
+  let lastName = $state(initial?.last_name ?? "");
+  let nickname = $state(initial?.nickname ?? "");
+  let birthDate = $state(initial?.birth_date ?? "");
+  let knownSince = $state(initial?.known_since ?? "");
+  let address = $state(initial?.address ?? "");
+  let employer = $state(initial?.employer ?? "");
+  let note = $state(initial?.note ?? "");
+  let color = $state(initial?.color ?? "#3b82f6");
+  let gender = $state(initial?.gender ?? null);
 
   let pendingFile = $state(null);
   let imageError = $state("");
-  let fileInput;
+  let fileInput = $state();
 
-  function imageSrc() {
-    if (pendingFile) return null; // crop tool is showing instead
-    if (person?.image_data) return person.image_data;
-    return placeholderFor(person?.gender);
-  }
+  const imageSrc = $derived(person?.image_data ?? placeholderFor(gender));
 
   function onFileChosen(e) {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-selecting the same file later
     if (!file) return;
 
-    if (file.size > 5 * 1024 * 1024) {
-      imageError = "Datei ist größer als 5 MB";
+    if (file.size > 25 * 1024 * 1024) {
+      imageError = "Datei ist größer als 25 MB";
       return;
     }
     if (!["image/jpeg", "image/png"].includes(file.type)) {
@@ -43,15 +44,13 @@
     pendingFile = file;
   }
 
-  async function onCropConfirm({ x, y, radius }) {
-    const bytes = new Uint8Array(await pendingFile.arrayBuffer());
+  async function onCropConfirm(blob) {
+    pendingFile = null;
     try {
-      const updated = await uploadPersonImage(person.id, bytes, x, y, radius);
-      person = updated;
+      await uploadPersonImage(person.id, new Uint8Array(await blob.arrayBuffer()));
+      await onChange();
     } catch (err) {
       imageError = String(err);
-    } finally {
-      pendingFile = null;
     }
   }
 
@@ -59,24 +58,19 @@
     pendingFile = null;
   }
 
-  async function onDeleteImage() {
-    const updated = await deletePersonImage(person.id);
-    person = updated;
+  function onCropError(message) {
+    pendingFile = null;
+    imageError = message;
   }
 
-  // Felder neu befüllen, wenn eine andere Person ausgewählt wird
-  $effect(() => {
-    firstName = person?.first_name ?? "";
-    lastName = person?.last_name ?? "";
-    nickname = person?.nickname ?? "";
-    birthDate = person?.birth_date ?? "";
-    knownSince = person?.known_since ?? "";
-    address = person?.address ?? "";
-    employer = person?.employer ?? "";
-    note = person?.note ?? "";
-    color = person?.color ?? "#3b82f6";
-    gender = person?.gender ?? null;
-  });
+  async function onDeleteImage() {
+    try {
+      await deletePersonImage(person.id);
+      await onChange();
+    } catch (err) {
+      imageError = String(err);
+    }
+  }
 
   const colors = ["#3b82f6", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6"];
 
@@ -109,7 +103,7 @@
 
   {#if person}
     <div class="image-section">
-      <img src={imageSrc()} alt={lastName} class="avatar" />
+      <img src={imageSrc} alt={lastName} class="avatar" />
       <div class="image-actions">
         <input
           type="file"
@@ -128,7 +122,7 @@
       {/if}
     </div>
     {#if pendingFile}
-      <ImageCropTool imageFile={pendingFile} oncropconfirm={onCropConfirm} oncropcancel={onCropCancel} />
+      <ImageCropTool imageFile={pendingFile} oncropconfirm={onCropConfirm} oncropcancel={onCropCancel} oncroperror={onCropError} />
     {/if}
   {/if}
 
@@ -156,7 +150,8 @@
     <input type="text" bind:value={nickname} placeholder="optional" />
   </label>
 
-  <label>
+  <!-- kein <label>: ein Klick auf den Text würde sonst den ersten Button auslösen -->
+  <div class="field" role="group" aria-label="Geschlecht">
     Geschlecht
     <div class="gender-toggle">
       <button
@@ -174,7 +169,7 @@
         ◯ weiblich
       </button>
     </div>
-  </label>
+  </div>
 
   <label>
     Geburtsdatum
@@ -217,7 +212,7 @@
   <div class="actions">
     <button class="primary" onclick={submit}>Speichern</button>
     {#if person}
-      <button class="danger" onclick={() => onDelete(person.id)}>Löschen</button>
+      <ConfirmButton onConfirm={() => onDelete(person.id)} />
     {/if}
     <button onclick={onClose}>Abbrechen</button>
   </div>
@@ -237,7 +232,8 @@
     margin: 0;
     font-size: 1rem;
   }
-  label {
+  label,
+  .field {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
@@ -309,6 +305,7 @@
     border-color: #1f2937;
   }
   .actions {
+    flex-wrap: wrap;
     display: flex;
     gap: 0.5rem;
     margin-top: 0.5rem;

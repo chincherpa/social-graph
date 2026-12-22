@@ -4,11 +4,20 @@
   import { displayName, placeholderFor, reciprocalKind, directionalKinds } from "./api.js";
 
   // Props (Svelte 5 runes)
-  let { people = [], relationships = [], selectedPersonId = null, centerPersonId = null, onNodeClick = () => {}, onEdgeClick = () => {}, onCanvasClick = () => {}, connectMode = false, onConnectTarget = () => {} } = $props();
+  let {
+    people = [],
+    relationships = [],
+    selectedPersonId = null,
+    centerPersonId = null,
+    connectMode = false,
+    onNodeClick = () => {},
+    onEdgeClick = () => {},
+    onCanvasClick = () => {},
+    onConnectTarget = () => {},
+  } = $props();
 
   let container;
   let cy;
-  let pendingSource = null; // erste Person beim Verbinden-Modus
   let initialCenterDone = false; // Hauptperson wird nur beim allerersten Layout-Settle zentriert
 
   function buildElements() {
@@ -22,26 +31,64 @@
         isCenter: p.is_center,
       },
     }));
+    const viewer = people.find((p) => p.id === selectedPersonId);
     const edges = relationships.map((r) => ({
       data: {
         id: "e" + r.id,
         source: String(r.from_id),
         target: String(r.to_id),
-        kind: r.kind,
-        label: r.kind,
-        arrowSide: "target",
         strength: r.strength,
         relId: r.id,
-        directed: directionalKinds.has(r.kind) ? "yes" : "no",
+        ...edgeLabel(r, viewer),
       },
     }));
     return [...nodes, ...edges];
   }
 
-  function render() {
-    if (!cy) return;
-    cy.elements().remove();
-    cy.add(buildElements());
+  // Beschriftung + Pfeilrichtung aus Sicht der selektierten Person (z.B. "Tochter"
+  // Richtung B, aber wenn B selektiert ist: "Mutter", Pfeil zeigt dann weg von B).
+  // Ungerichtete Arten ("kennt", "Kollege") bekommen keinen Pfeil.
+  function edgeLabel(r, viewer) {
+    if (!directionalKinds.has(r.kind)) return { label: r.kind, arrowSide: "none" };
+    if (viewer?.id === r.to_id) {
+      return { label: reciprocalKind(r.kind, viewer.gender), arrowSide: "source" };
+    }
+    return { label: r.kind, arrowSide: "target" };
+  }
+
+  // Gleicht den Graphen mit den aktuellen Daten ab, statt ihn neu aufzubauen:
+  // Knotenpositionen, Zoom und Auswahl bleiben bei reinen Datenänderungen erhalten.
+  // Gibt zurück, ob sich Knoten oder Verbindungen geändert haben.
+  function sync() {
+    const elements = buildElements();
+    const ids = new Set(elements.map((el) => el.data.id));
+    let changed = false;
+
+    cy.batch(() => {
+      const stale = cy.elements().filter((ele) => !ids.has(ele.id()));
+      if (stale.length) {
+        stale.remove();
+        changed = true;
+      }
+      for (const el of elements) {
+        const existing = cy.getElementById(el.data.id);
+        if (existing.empty()) {
+          cy.add(el);
+          changed = true;
+          continue;
+        }
+        const { source, target } = el.data;
+        // source/target sind in Cytoscape nur über move() änderbar (Richtung getauscht).
+        if (source && (existing.data("source") !== source || existing.data("target") !== target)) {
+          existing.move({ source, target });
+        }
+        cy.getElementById(el.data.id).data(el.data);
+      }
+    });
+    return changed;
+  }
+
+  function runLayout() {
     const layout = cy.layout({ name: "cose", animate: true, padding: 40 });
     layout.one("layoutstop", () => {
       if (initialCenterDone || people.length === 0) return;
@@ -56,7 +103,6 @@
   onMount(() => {
     cy = cytoscape({
       container,
-      elements: buildElements(),
       style: [
         {
           selector: "node",
@@ -133,7 +179,6 @@
           },
         },
       ],
-      layout: { name: "cose", animate: true, padding: 40 },
       minZoom: 0.3,
       maxZoom: 3,
     });
@@ -160,47 +205,19 @@
     cy?.destroy();
   });
 
-  // Re-render, wenn sich die Daten von außen ändern
   $effect(() => {
-    render();
+    if (sync()) runLayout();
   });
 
-  // Ausgewählte Person zentrieren
+  // Ausgewählte Person markieren und zentrieren
   $effect(() => {
-    if (!cy || selectedPersonId == null) return;
+    cy.nodes(":selected").unselect();
+    if (selectedPersonId == null) return;
     const node = cy.getElementById(String(selectedPersonId));
     if (node.length) {
+      node.select();
       cy.animate({ center: { eles: node } }, { duration: 300 });
     }
-  });
-
-  // Edge-Beschriftung + Pfeilrichtung aus Sicht der selektierten Person aktualisieren
-  // (z.B. "Tochter" Richtung B, aber wenn B selektiert ist: "Mutter", Pfeil zeigt
-  // dann weg von B statt auf B).
-  $effect(() => {
-    const sid = selectedPersonId == null ? null : String(selectedPersonId);
-    const viewerGender = people.find((p) => p.id === selectedPersonId)?.gender;
-    if (!cy) return;
-    cy.edges().forEach((edge) => {
-      const kind = edge.data("kind");
-      if (!directionalKinds.has(kind)) {
-        edge.data("label", kind);
-        edge.data("arrowSide", "target");
-        return;
-      }
-      const sourceId = edge.data("source");
-      const targetId = edge.data("target");
-      if (sid !== sourceId && sid !== targetId) {
-        edge.data("label", kind);
-        edge.data("arrowSide", "target");
-      } else if (sid === sourceId || sid == null) {
-        edge.data("label", kind);
-        edge.data("arrowSide", "target");
-      } else {
-        edge.data("label", reciprocalKind(kind, viewerGender));
-        edge.data("arrowSide", "source");
-      }
-    });
   });
 </script>
 

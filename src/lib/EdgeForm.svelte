@@ -1,5 +1,8 @@
 <script>
-  import { displayName, directionalKinds, reciprocalKind } from "./api.js";
+  import { untrack } from "svelte";
+  import { displayName, directionalKinds, reciprocalKind, relationshipKinds } from "./api.js";
+  import ConfirmButton from "./ConfirmButton.svelte";
+
   let {
     relationship,
     peopleById,
@@ -9,42 +12,12 @@
     onClose = () => {},
   } = $props();
 
-  let kind = $state(relationship?.kind ?? "kennt");
-  let strength = $state(relationship?.strength ?? 3);
-  let note = $state(relationship?.note ?? "");
-
-  $effect(() => {
-    kind = relationship?.kind ?? "kennt";
-    strength = relationship?.strength ?? 3;
-    note = relationship?.note ?? "";
-  });
-
-  const kinds = [
-    "Bruder",
-    "Ehefrau",
-    "Ehemann",
-    "Enkel",
-    "Enkelin",
-    "Ex-Ehefrau",
-    "Ex-Ehemann",
-    "Ex-Partner",
-    "Ex-Freundin",
-    "Ex-Freund",
-    "Familie",
-    "Freund",
-    "kennt",
-    "Kollege",
-    "Mutter",
-    "Oma",
-    "Onkel",
-    "Opa",
-    "Partner",
-    "Schwester",
-    "Sohn",
-    "Tante",
-    "Tochter",
-    "Vater"
-    ];
+  // Nur Startwerte: App.svelte erzeugt das Formular pro Beziehung neu ({#key}), damit
+  // ein Refresh (z.B. nach "Richtung tauschen") ungespeicherte Eingaben nicht verwirft.
+  const initial = untrack(() => relationship);
+  let kind = $state(initial.kind);
+  let strength = $state(initial.strength);
+  let note = $state(initial.note ?? "");
 
   const isDirectional = () => directionalKinds.has(kind);
 
@@ -73,7 +46,7 @@
   <label>
     Art der Beziehung
     <select bind:value={kind}>
-      {#each kinds as k}
+      {#each relationshipKinds as k}
         <option value={k}>{k}</option>
       {/each}
     </select>
@@ -91,7 +64,7 @@
 
   <div class="actions">
     <button class="primary" onclick={submit}>Speichern</button>
-    <button class="danger" onclick={() => onDelete(relationship.id)}>Löschen</button>
+    <ConfirmButton onConfirm={() => onDelete(relationship.id)} />
     <button onclick={onClose}>Schließen</button>
   </div>
 </div>
@@ -144,6 +117,7 @@
     font-family: inherit;
   }
   .actions {
+    flex-wrap: wrap;
     display: flex;
     gap: 0.5rem;
     margin-top: 0.5rem;
@@ -160,10 +134,5 @@
     background: #3b82f6;
     color: white;
     border-color: #3b82f6;
-  }
-  .danger {
-    background: #fee2e2;
-    color: #b91c1c;
-    border-color: #fca5a5;
   }
 </style>
