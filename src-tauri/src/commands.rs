@@ -91,11 +91,17 @@ pub async fn update_person(db: Db<'_>, payload: UpdatePerson) -> Result<Person, 
 #[tauri::command]
 pub async fn delete_person(db: Db<'_>, id: i64) -> Result<(), String> {
     // Beziehungen werden durch ON DELETE CASCADE automatisch mitgelöscht.
-    sqlx::query("DELETE FROM people WHERE id = ?")
-        .bind(id)
-        .execute(db.inner())
-        .await
-        .map_err(|e| e.to_string())?;
+    let image_path: Option<Option<String>> =
+        sqlx::query_scalar("DELETE FROM people WHERE id = ? RETURNING image_path")
+            .bind(id)
+            .fetch_optional(db.inner())
+            .await
+            .map_err(|e| e.to_string())?;
+
+    // Das Foto liegt außerhalb der DB und würde sonst verwaist zurückbleiben.
+    if let Some(path) = image_path.flatten() {
+        let _ = std::fs::remove_file(path);
+    }
     Ok(())
 }
 
@@ -111,36 +117,33 @@ pub async fn set_center_person(db: Db<'_>, id: Option<i64>) -> Result<(), String
 
 // ---------- Profilbilder ----------
 
+/// Speichert ein bereits im Frontend zugeschnittenes Profilbild. Die alten
+/// `image_crop_*`-Spalten werden deshalb nicht mehr befüllt.
 #[tauri::command]
 pub async fn upload_person_image(
     db: Db<'_>,
     person_id: i64,
     file_bytes: Vec<u8>,
-    crop_x: i64,
-    crop_y: i64,
-    crop_radius: i64,
 ) -> Result<Person, String> {
     let ext = crate::image::validate_image(&file_bytes)?;
 
     let dir = crate::image::images_dir();
-    // Remove any previous image for this person, regardless of extension.
-    let _ = std::fs::remove_file(dir.join(format!("{person_id}.jpg")));
-    let _ = std::fs::remove_file(dir.join(format!("{person_id}.png")));
-
     let file_path = dir.join(format!("{person_id}.{ext}"));
-    std::fs::write(&file_path, &file_bytes).map_err(|e| format!("Failed to save image: {e}"))?;
+    std::fs::write(&file_path, &file_bytes)
+        .map_err(|e| format!("Bild konnte nicht gespeichert werden: {e}"))?;
+
+    // Erst nach erfolgreichem Schreiben ein altes Bild mit anderer Endung entfernen.
+    let other_ext = if ext == "jpg" { "png" } else { "jpg" };
+    let _ = std::fs::remove_file(dir.join(format!("{person_id}.{other_ext}")));
 
     let path_str = file_path.to_string_lossy().to_string();
 
     let rec = sqlx::query_as::<_, Person>(&format!(
-        "UPDATE people SET image_path = ?, image_crop_x = ?, image_crop_y = ?, image_crop_radius = ?
+        "UPDATE people SET image_path = ?, image_crop_x = NULL, image_crop_y = NULL, image_crop_radius = NULL
          WHERE id = ?
          RETURNING {PERSON_COLUMNS}"
     ))
     .bind(&path_str)
-    .bind(crop_x)
-    .bind(crop_y)
-    .bind(crop_radius)
     .bind(person_id)
     .fetch_one(db.inner())
     .await
@@ -187,7 +190,11 @@ fn check_distinct(a: i64, b: i64) -> Result<(), String> {
 /// Prüft, ob bereits eine Kante zwischen den beiden Personen existiert
 /// (in beliebiger Richtung). SQLite kann UNIQUE auf einem ungeordneten
 /// Paar nicht ausdrücken, darum wird das hier in Rust geprüft.
-async fn pair_exists(db: &SqlitePool, a: i64, b: i64) -> Result<bool, String> {
+async fn pair_exists(
+    db: impl sqlx::SqliteExecutor<'_>,
+    a: i64,
+    b: i64,
+) -> Result<bool, String> {
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM relationships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
     )
@@ -297,7 +304,7 @@ pub async fn get_family(db: Db<'_>, person_id: i64) -> Result<Vec<FamilyMemberDe
 }
 
 /// relation_type von person_id->family_id zu Sicht von family_id->person_id drehen.
-/// other_gender ist das Geschlecht der Person, deren Rolle gerade benannt wird
+/// parent_gender ist das Geschlecht der Person, deren Rolle gerade benannt wird
 /// (bei "Kind" der Elternteil, also family_id; sonst irrelevant).
 fn inverse_relation_type(relation_type: &str, parent_gender: Option<&str>) -> String {
     match relation_type {
@@ -306,7 +313,7 @@ fn inverse_relation_type(relation_type: &str, parent_gender: Option<&str>) -> St
             Some("m") => "Vater".to_string(),
             _ => "Elternteil".to_string(),
         },
-        "Mutter" | "Vater" => "Kind".to_string(),
+        "Mutter" | "Vater" | "Elternteil" => "Kind".to_string(),
         "Ehepartner" => "Ehepartner".to_string(),
         "Geschwister" => "Geschwister".to_string(),
         _ => "Sonstige".to_string(),
@@ -318,98 +325,132 @@ pub async fn add_family_member(
     db: Db<'_>,
     payload: NewFamilyMember,
 ) -> Result<FamilyMember, String> {
-    let family_id = match payload.family_id {
+    insert_family_member(db.inner(), payload).await
+}
+
+/// Legt beide Familien-Einträge, ggf. die neue Person und die Graph-Kante in
+/// einer Transaktion an: Schlägt ein Schritt fehl, bleibt nichts Halbes zurück.
+async fn insert_family_member(
+    db: &SqlitePool,
+    payload: NewFamilyMember,
+) -> Result<FamilyMember, String> {
+    let person_id = payload.person_id;
+    let mut tx = db.begin().await.map_err(|e| e.to_string())?;
+
+    let family_id: i64 = match payload.family_id {
         Some(id) => id,
         None => {
             let last_name = payload
                 .new_family_last_name
                 .ok_or("Name für neues Familienmitglied fehlt")?;
-            let new_person = sqlx::query_as::<_, Person>(&format!(
-                "INSERT INTO people (last_name) VALUES (?) RETURNING {PERSON_COLUMNS}"
-            ))
-            .bind(last_name)
-            .fetch_one(db.inner())
-            .await
-            .map_err(|e| e.to_string())?;
-            new_person.id
+            sqlx::query_scalar("INSERT INTO people (last_name) VALUES (?) RETURNING id")
+                .bind(last_name)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
         }
     };
+    check_distinct(person_id, family_id)?;
 
     let rec = sqlx::query_as::<_, FamilyMember>(
         "INSERT INTO family_members (person_id, family_id, relation_type) VALUES (?, ?, ?)
          RETURNING id, person_id, family_id, relation_type, created_at",
     )
-    .bind(payload.person_id)
+    .bind(person_id)
     .bind(family_id)
     .bind(&payload.relation_type)
-    .fetch_one(db.inner())
+    .fetch_one(&mut *tx)
     .await
-    .map_err(|e| {
-        if e.to_string().contains("UNIQUE") {
+    .map_err(|e| match e.as_database_error() {
+        Some(db_err) if db_err.is_unique_violation() => {
             "Diese Familienverbindung existiert bereits".to_string()
-        } else {
-            e.to_string()
         }
+        _ => e.to_string(),
     })?;
 
     // Umgekehrten Eintrag anlegen, damit family_id ebenfalls "weiß", in welcher
     // Beziehung sie zu person_id steht (z.B. A ist Kind von B -> B ist Mutter von A).
     let parent_gender: Option<String> = sqlx::query_scalar("SELECT gender FROM people WHERE id = ?")
         .bind(family_id)
-        .fetch_optional(db.inner())
+        .fetch_one(&mut *tx)
         .await
-        .ok()
-        .flatten();
+        .map_err(|e| e.to_string())?;
     let inverse_type = inverse_relation_type(&payload.relation_type, parent_gender.as_deref());
 
-    let _ = sqlx::query(
-        "INSERT INTO family_members (person_id, family_id, relation_type) VALUES (?, ?, ?)",
+    sqlx::query(
+        "INSERT INTO family_members (person_id, family_id, relation_type) VALUES (?, ?, ?)
+         ON CONFLICT (person_id, family_id) DO NOTHING",
     )
     .bind(family_id)
-    .bind(payload.person_id)
+    .bind(person_id)
     .bind(&inverse_type)
-    .execute(db.inner())
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
     // person_id ist [relation_type] von family_id -> Richtung muss erhalten bleiben.
-    if check_distinct(payload.person_id, family_id).is_ok()
-        && !pair_exists(db.inner(), payload.person_id, family_id).await.unwrap_or(true)
-    {
-        let _ = sqlx::query(
+    // Eine bereits bestehende Kante (z.B. "Kollege") bleibt unangetastet.
+    if !pair_exists(&mut *tx, person_id, family_id).await? {
+        sqlx::query(
             "INSERT INTO relationships (from_id, to_id, kind, strength) VALUES (?, ?, ?, 3)",
         )
-        .bind(payload.person_id)
+        .bind(person_id)
         .bind(family_id)
         .bind(&payload.relation_type)
-        .execute(db.inner())
-        .await;
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(rec)
 }
 
 #[tauri::command]
-pub async fn remove_family_member(db: Db<'_>, person_id: i64, family_id: i64) -> Result<(), String> {
-    sqlx::query("DELETE FROM family_members WHERE (person_id = ? AND family_id = ?) OR (person_id = ? AND family_id = ?)")
-        .bind(person_id)
-        .bind(family_id)
-        .bind(family_id)
-        .bind(person_id)
-        .execute(db.inner())
-        .await
-        .map_err(|e| e.to_string())?;
+pub async fn remove_family_member(
+    db: Db<'_>,
+    person_id: i64,
+    family_id: i64,
+) -> Result<(), String> {
+    delete_family_member(db.inner(), person_id, family_id).await
+}
 
-    let _ = sqlx::query(
-        "DELETE FROM relationships WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
+/// Entfernt die Familienverbindung in beiden Richtungen. Die Graph-Kante wird nur
+/// mitgelöscht, wenn sie der Familienrolle entspricht; eine unabhängig davon
+/// gepflegte Kante (z.B. "Kollege" mit Notiz) bleibt erhalten.
+async fn delete_family_member(
+    db: &SqlitePool,
+    person_id: i64,
+    family_id: i64,
+) -> Result<(), String> {
+    let mut tx = db.begin().await.map_err(|e| e.to_string())?;
+
+    // Muss vor dem Löschen der family_members laufen, da die Rolle dort steht.
+    sqlx::query(
+        "DELETE FROM relationships
+         WHERE ((from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1))
+           AND EXISTS (SELECT 1 FROM family_members fm
+                       WHERE fm.person_id = relationships.from_id
+                         AND fm.family_id = relationships.to_id
+                         AND fm.relation_type = relationships.kind)",
     )
     .bind(person_id)
     .bind(family_id)
-    .bind(family_id)
-    .bind(person_id)
-    .execute(db.inner())
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
-    Ok(())
+    sqlx::query(
+        "DELETE FROM family_members
+         WHERE (person_id = ?1 AND family_id = ?2) OR (person_id = ?2 AND family_id = ?1)",
+    )
+    .bind(person_id)
+    .bind(family_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())
 }
 
 // ---------- Karte / Geocoding ----------
@@ -430,17 +471,21 @@ pub async fn geocode_person(db: Db<'_>, person_id: i64) -> Result<Person, String
         _ => return Err("Keine Adresse hinterlegt".to_string()),
     };
 
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
     let results: Vec<NominatimResult> = client
         .get("https://nominatim.openstreetmap.org/search")
         .query(&[("q", address.as_str()), ("format", "json"), ("limit", "1")])
         .header("User-Agent", "social-graph-desktop-app/0.1")
         .send()
         .await
-        .map_err(|e| format!("Geocoding-Anfrage fehlgeschlagen: {e}"))?
+        .and_then(|res| res.error_for_status())
+        .map_err(|e| format!("Geocoding-Anfrage fehlgeschlagen: {}", e.without_url()))?
         .json()
         .await
-        .map_err(|e| format!("Geocoding-Antwort ungültig: {e}"))?;
+        .map_err(|e| format!("Geocoding-Antwort ungültig: {}", e.without_url()))?;
 
     let hit = results
         .into_iter()
@@ -570,4 +615,126 @@ pub async fn get_graph(db: Db<'_>) -> Result<GraphData, String> {
         people: attach_images(people),
         relationships,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    async fn test_db() -> SqlitePool {
+        // Genau eine Verbindung: jede weitere hätte ihre eigene leere In-Memory-DB.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().in_memory(true).foreign_keys(true))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    async fn person(db: &SqlitePool, name: &str, gender: Option<&str>) -> i64 {
+        sqlx::query_scalar("INSERT INTO people (last_name, gender) VALUES (?, ?) RETURNING id")
+            .bind(name)
+            .bind(gender)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
+    async fn count(db: &SqlitePool, table: &str) -> i64 {
+        sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(db)
+            .await
+            .unwrap()
+    }
+
+    fn member(person_id: i64, family_id: i64, relation_type: &str) -> NewFamilyMember {
+        NewFamilyMember {
+            person_id,
+            family_id: Some(family_id),
+            new_family_last_name: None,
+            relation_type: relation_type.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn family_member_creates_inverse_and_edge() {
+        let db = test_db().await;
+        let child = person(&db, "Kind", None).await;
+        let mother = person(&db, "Mutter", Some("w")).await;
+
+        insert_family_member(&db, member(child, mother, "Kind")).await.unwrap();
+
+        let inverse: String =
+            sqlx::query_scalar("SELECT relation_type FROM family_members WHERE person_id = ?")
+                .bind(mother)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(inverse, "Mutter");
+
+        let edge: (i64, i64, String) =
+            sqlx::query_as("SELECT from_id, to_id, kind FROM relationships")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(edge, (child, mother, "Kind".to_string()));
+    }
+
+    #[tokio::test]
+    async fn family_member_rejects_self_and_duplicates() {
+        let db = test_db().await;
+        let a = person(&db, "A", None).await;
+        let b = person(&db, "B", None).await;
+
+        assert!(insert_family_member(&db, member(a, a, "Kind")).await.is_err());
+        insert_family_member(&db, member(a, b, "Geschwister")).await.unwrap();
+        let err = insert_family_member(&db, member(a, b, "Kind")).await.unwrap_err();
+        assert_eq!(err, "Diese Familienverbindung existiert bereits");
+        assert_eq!(count(&db, "family_members").await, 2);
+    }
+
+    #[tokio::test]
+    async fn failed_family_member_leaves_no_orphan_person() {
+        let db = test_db().await;
+        let payload = NewFamilyMember {
+            person_id: 999, // existiert nicht -> Foreign-Key-Fehler
+            family_id: None,
+            new_family_last_name: Some("Waise".into()),
+            relation_type: "Kind".into(),
+        };
+        assert!(insert_family_member(&db, payload).await.is_err());
+        assert_eq!(count(&db, "people").await, 0);
+    }
+
+    #[tokio::test]
+    async fn removing_family_deletes_its_own_edge_from_either_side() {
+        let db = test_db().await;
+        let a = person(&db, "A", None).await;
+        let b = person(&db, "B", Some("m")).await;
+        insert_family_member(&db, member(a, b, "Kind")).await.unwrap();
+
+        delete_family_member(&db, b, a).await.unwrap();
+        assert_eq!(count(&db, "family_members").await, 0);
+        assert_eq!(count(&db, "relationships").await, 0);
+    }
+
+    #[tokio::test]
+    async fn removing_family_keeps_unrelated_edge() {
+        let db = test_db().await;
+        let a = person(&db, "A", None).await;
+        let b = person(&db, "B", None).await;
+        sqlx::query("INSERT INTO relationships (from_id, to_id, kind) VALUES (?, ?, 'Kollege')")
+            .bind(b)
+            .bind(a)
+            .execute(&db)
+            .await
+            .unwrap();
+        insert_family_member(&db, member(a, b, "Geschwister")).await.unwrap();
+
+        delete_family_member(&db, a, b).await.unwrap();
+        assert_eq!(count(&db, "family_members").await, 0);
+        assert_eq!(count(&db, "relationships").await, 1);
+    }
 }

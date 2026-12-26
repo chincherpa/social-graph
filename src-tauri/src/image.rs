@@ -8,7 +8,7 @@ const MAX_SIZE: usize = 5 * 1024 * 1024;
 /// Validates magic bytes and size. Returns the file extension ("jpg" or "png") on success.
 pub fn validate_image(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.len() > MAX_SIZE {
-        return Err("File exceeds 5 MB limit".to_string());
+        return Err("Datei ist größer als 5 MB".to_string());
     }
 
     let is_jpeg = bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
@@ -20,7 +20,7 @@ pub fn validate_image(bytes: &[u8]) -> Result<&'static str, String> {
     } else if is_png {
         Ok("png")
     } else {
-        Err("Only JPG and PNG supported".to_string())
+        Err("Nur JPG und PNG werden unterstützt".to_string())
     }
 }
 

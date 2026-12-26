@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from "svelte";
   import * as api from "./api.js";
   import { displayName } from "./api.js";
 
@@ -11,59 +12,65 @@
 
   const relationTypes = ["Ehepartner", "Kind", "Mutter", "Vater", "Geschwister", "Sonstige"];
 
-  async function loadFamily() {
-    if (!person) {
-      family = [];
-      return;
-    }
+  const others = $derived(people.filter((p) => p.id !== person.id));
+
+  async function run(action) {
     try {
-      family = await api.getFamily(person.id);
+      error = "";
+      await action();
     } catch (e) {
       error = String(e);
     }
   }
 
-  $effect(() => {
-    loadFamily();
-  });
+  async function loadFamily() {
+    family = await api.getFamily(person.id);
+  }
 
+  // Die Komponente wird pro Person neu erzeugt, einmal laden genügt daher.
+  onMount(() => run(loadFamily));
+
+  const fullName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ");
+
+  // Sucht nach Anzeige- oder vollem Namen, ersatzweise nach dem Nachnamen.
+  // Bei mehreren Treffern lieber abbrechen, als still die falsche Person zu verknüpfen.
   function findExistingByName(name) {
-    const lower = name.trim().toLowerCase();
-    return people.find((p) => displayName(p).toLowerCase() === lower || p.last_name.toLowerCase() === lower);
+    const wanted = name.toLowerCase();
+    const exact = others.filter((p) => [displayName(p), fullName(p)].some((n) => n.toLowerCase() === wanted));
+    const found = exact.length ? exact : others.filter((p) => p.last_name.toLowerCase() === wanted);
+    if (found.length > 1) throw `Mehrere Personen passen zu „${name}“ – bitte den vollen Namen eingeben`;
+    return found[0] ?? null;
   }
 
   async function addMember() {
-    if (!nameInput.trim() || !person) return;
-    const existing = findExistingByName(nameInput);
-    try {
+    const name = nameInput.trim();
+    if (!name) return;
+    await run(async () => {
+      const existing = findExistingByName(name);
       await api.addFamilyMember({
         personId: person.id,
         familyId: existing?.id ?? null,
-        newFamilyLastName: existing ? null : nameInput.trim(),
+        newFamilyLastName: existing ? null : name,
         relationType,
       });
       nameInput = "";
       await loadFamily();
-      onChange();
-    } catch (e) {
-      error = String(e);
-    }
+      await onChange();
+    });
   }
 
   async function removeMember(familyId) {
-    if (!person) return;
-    try {
+    await run(async () => {
       await api.removeFamilyMember(person.id, familyId);
       await loadFamily();
-      onChange();
-    } catch (e) {
-      error = String(e);
-    }
+      await onChange();
+    });
   }
 </script>
 
 <div class="panel">
   <h3>Familie</h3>
+  <p class="hint">{displayName(person)} ist …</p>
 
   {#if error}
     <button type="button" class="error" onclick={() => (error = "")}>{error}</button>
@@ -72,8 +79,8 @@
   <ul class="family-list">
     {#each family as fm (fm.id)}
       <li>
-        <span class="rel">{fm.relation_type}</span>
-        <span class="who">{fm.family_nickname ?? [fm.family_first_name, fm.family_last_name].filter(Boolean).join(" ")}</span>
+        <span class="rel">{fm.relation_type} von</span>
+        <span class="who">{fm.family_nickname || [fm.family_first_name, fm.family_last_name].filter(Boolean).join(" ")}</span>
         <button class="remove" onclick={() => removeMember(fm.family_id)} aria-label="Entfernen">×</button>
       </li>
     {/each}
@@ -88,13 +95,20 @@
         <option value={r}>{r}</option>
       {/each}
     </select>
+    <span class="von">von</span>
     <input
       type="text"
+      list="family-candidates"
       bind:value={nameInput}
       placeholder="Name eingeben…"
       onkeydown={(e) => e.key === "Enter" && addMember()}
     />
-    <button class="primary" onclick={addMember}>+</button>
+    <datalist id="family-candidates">
+      {#each others as p (p.id)}
+        <option value={displayName(p)}></option>
+      {/each}
+    </datalist>
+    <button class="primary" onclick={addMember} aria-label="Familienmitglied hinzufügen">+</button>
   </div>
 </div>
 
@@ -111,6 +125,16 @@
   h3 {
     margin: 0;
     font-size: 1rem;
+  }
+  .hint {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #64748b;
+  }
+  .von {
+    align-self: center;
+    font-size: 0.85rem;
+    color: #475569;
   }
   .family-list {
     list-style: none;

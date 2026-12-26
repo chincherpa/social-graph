@@ -6,18 +6,54 @@ export function displayName(person) {
   return [person.first_name, person.last_name].filter(Boolean).join(" ");
 }
 
+// Alle auswählbaren Beziehungsarten. "Ehepartner", "Elternteil", "Geschwister",
+// "Kind" und "Sonstige" entstehen auch automatisch über das Familien-Panel.
+export const relationshipKinds = [
+  "Bruder",
+  "Ehefrau",
+  "Ehemann",
+  "Ehepartner",
+  "Elternteil",
+  "Enkel",
+  "Enkelin",
+  "Ex-Ehefrau",
+  "Ex-Ehemann",
+  "Ex-Freund",
+  "Ex-Freundin",
+  "Ex-Partner",
+  "Familie",
+  "Freund",
+  "Geschwister",
+  "kennt",
+  "Kind",
+  "Kollege",
+  "Mutter",
+  "Oma",
+  "Onkel",
+  "Opa",
+  "Partner",
+  "Schwester",
+  "Sohn",
+  "Sonstige",
+  "Tante",
+  "Tochter",
+  "Vater",
+];
+
 // kinds, bei denen from_id -> to_id eine Richtung bedeutet
 // (z.B. "Tochter": from_id ist die Tochter von to_id).
 export const directionalKinds = new Set([
   "Bruder",
   "Ehefrau",
   "Ehemann",
+  "Elternteil",
   "Enkel",
   "Enkelin",
   "Ex-Ehefrau",
   "Ex-Ehemann",
   "Ex-Freundin",
   "Ex-Freund",
+  "Kind",
   "Oma",
   "Onkel",
   "Opa",
@@ -34,12 +70,12 @@ export const directionalKinds = new Set([
 const reciprocalKinds = {
   Bruder: { m: "Bruder", w: "Schwester", default: "Geschwister" },
   Schwester: { m: "Bruder", w: "Schwester", default: "Geschwister" },
-  Ehefrau: "Ehemann",
-  Ehemann: "Ehefrau",
-  "Ex-Ehefrau": "Ex-Ehemann",
-  "Ex-Ehemann": "Ex-Ehefrau",
-  "Ex-Freundin": "Ex-Freund",
-  "Ex-Freund": "Ex-Freundin",
+  Ehefrau: { m: "Ehemann", w: "Ehefrau", default: "Ehepartner" },
+  Ehemann: { m: "Ehemann", w: "Ehefrau", default: "Ehepartner" },
+  "Ex-Ehefrau": { m: "Ex-Ehemann", w: "Ex-Ehefrau", default: "Ex-Partner" },
+  "Ex-Ehemann": { m: "Ex-Ehemann", w: "Ex-Ehefrau", default: "Ex-Partner" },
+  "Ex-Freundin": { m: "Ex-Freund", w: "Ex-Freundin", default: "Ex-Partner" },
+  "Ex-Freund": { m: "Ex-Freund", w: "Ex-Freundin", default: "Ex-Partner" },
   Enkel: { m: "Opa", w: "Oma", default: "Großelternteil" },
   Enkelin: { m: "Opa", w: "Oma", default: "Großelternteil" },
   Oma: { m: "Enkel", w: "Enkelin", default: "Enkelkind" },
@@ -48,6 +84,8 @@ const reciprocalKinds = {
   Tante: { m: "Neffe", w: "Nichte", default: "Neffe/Nichte" },
   Sohn: { m: "Vater", w: "Mutter", default: "Elternteil" },
   Tochter: { m: "Vater", w: "Mutter", default: "Elternteil" },
+  Kind: { m: "Vater", w: "Mutter", default: "Elternteil" },
+  Elternteil: { m: "Sohn", w: "Tochter", default: "Kind" },
   Mutter: { m: "Sohn", w: "Tochter", default: "Kind" },
   Vater: { m: "Sohn", w: "Tochter", default: "Kind" },
 };
@@ -57,16 +95,15 @@ const reciprocalKinds = {
 export function reciprocalKind(kind, toGender) {
   const entry = reciprocalKinds[kind];
   if (!entry) return kind;
-  if (typeof entry === "string") return entry;
   return entry[toGender] ?? entry.default;
 }
 
 // ---------- Abgeleitete Beziehungen ----------
 
 // kinds, bei denen from_id das Kind von to_id ist.
-const childOfKinds = new Set(["Sohn", "Tochter"]);
+const childOfKinds = new Set(["Sohn", "Tochter", "Kind"]);
 // kinds, bei denen from_id der Elternteil von to_id ist.
-const parentOfKinds = new Set(["Mutter", "Vater"]);
+const parentOfKinds = new Set(["Mutter", "Vater", "Elternteil"]);
 // kinds, die eine Geschwisterbeziehung bereits explizit ausdrücken.
 export const siblingKinds = new Set(["Bruder", "Schwester", "Geschwister"]);
 
@@ -166,14 +203,9 @@ export function placeholderFor(gender) {
   return gender === "w" ? "images/female.png" : "images/male.png";
 }
 
-export async function uploadPersonImage(personId, fileBytes, cropX, cropY, cropRadius) {
-  return invoke("upload_person_image", {
-    personId,
-    fileBytes: Array.from(fileBytes),
-    cropX,
-    cropY,
-    cropRadius,
-  });
+// fileBytes: bereits zugeschnittenes Bild (JPG/PNG) als Uint8Array.
+export function uploadPersonImage(personId, fileBytes) {
+  return invoke("upload_person_image", { personId, fileBytes: Array.from(fileBytes) });
 }
 
 export function deletePersonImage(personId) {

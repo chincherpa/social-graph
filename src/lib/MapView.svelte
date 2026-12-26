@@ -9,9 +9,12 @@
 
   let mapEl;
   let map;
+  let resizeObserver;
+  let destroyed = false;
   let markersLayer;
   let geocoding = $state(false);
   let geocodeStatus = $state("");
+  let geocodeFailed = $state([]); // Namen, deren Adresse nicht aufgelöst werden konnte
 
   const peopleWithCoords = $derived(people.filter((p) => p.lat != null && p.lon != null));
   const peopleMissingCoords = $derived(
@@ -25,10 +28,17 @@
       attribution: "&copy; OpenStreetMap-Mitwirkende",
       maxZoom: 18,
     }).addTo(map);
+    // Der "Leaflet"-Link würde die App im eigenen Fenster wegnavigieren.
+    map.attributionControl.setPrefix(false);
+    // Leaflet reagiert von sich aus nur auf Fenster-Resizes, nicht auf die Sidebar.
+    resizeObserver = new ResizeObserver(() => map.invalidateSize());
+    resizeObserver.observe(mapEl);
     markersLayer = L.layerGroup().addTo(map);
   });
 
   onDestroy(() => {
+    destroyed = true;
+    resizeObserver?.disconnect();
     map?.remove();
   });
 
@@ -44,7 +54,8 @@
         iconAnchor: [20, 20],
       });
       const marker = L.marker([p.lat, p.lon], { icon });
-      marker.bindTooltip(displayName(p));
+      // Als Textknoten übergeben: Strings interpretiert Leaflet als HTML.
+      marker.bindTooltip(() => document.createTextNode(displayName(p)));
       marker.on("click", () => onPersonClick?.(p.id));
       marker.addTo(markersLayer);
     }
@@ -57,12 +68,14 @@
   // Nominatim erlaubt max. 1 Request/Sekunde -> sequentiell mit Pause.
   async function geocodeMissing() {
     geocoding = true;
+    geocodeFailed = [];
     const targets = [...peopleMissingCoords];
-    for (let i = 0; i < targets.length; i++) {
+    for (let i = 0; i < targets.length && !destroyed; i++) {
       geocodeStatus = `Geocodiere ${i + 1}/${targets.length}: ${displayName(targets[i])}…`;
       try {
         await api.geocodePerson(targets[i].id);
       } catch (e) {
+        geocodeFailed.push(displayName(targets[i]));
         console.error(`Geocoding fehlgeschlagen für ${displayName(targets[i])}:`, e);
       }
       if (i < targets.length - 1) {
@@ -83,6 +96,9 @@
       <button onclick={geocodeMissing} disabled={geocoding}>
         {geocoding ? geocodeStatus : "Adressen geocodieren"}
       </button>
+    {/if}
+    {#if geocodeFailed.length > 0}
+      <span class="failed">Fehlgeschlagen: {geocodeFailed.join(", ")}</span>
     {/if}
     {#if peopleWithoutAddress.length > 0}
       <span class="muted">{peopleWithoutAddress.length} ohne Adresse</span>
@@ -123,10 +139,15 @@
   .pending {
     color: #b45309;
   }
+  .failed {
+    color: #b91c1c;
+  }
   .muted {
     color: #94a3b8;
   }
   .map {
+    /* hält Leaflets hohe z-Indizes unter Modal und Zuschnitt-Dialog */
+    isolation: isolate;
     flex: 1;
     min-height: 0;
   }

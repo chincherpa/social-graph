@@ -47,26 +47,18 @@ src/App.svelte → api.addPerson({ name, note, color })
 
 ### Database
 
-**Schema** ([src-tauri/migrations/0001_init.sql](src-tauri/migrations/0001_init.sql)):
-```
-people: id, name, note, color, created_at
-relationships: id, from_id, to_id, kind, strength, note, created_at
-  UNIQUE(from_id, to_id)
-  CHECK(from_id < to_id)
-  FOREIGN KEY constraints with CASCADE
-```
+**Schema**: see [src-tauri/migrations/](src-tauri/migrations/) (never edit an applied migration, add a new one). Tables: `people`, `relationships`, `family_members`, `contact_events`.
 
-**Critical design**: Relationships are **undirected** and **normalized**.
-- When saving: `from_id < to_id` is enforced via `normalize_pair()` in [commands.rs](src-tauri/src/commands.rs)
-- **Why**: Prevents duplicate edges A↔B and B↔A; ensures single row per relationship pair
-- **Gotcha**: Always normalize before querying or inserting; frontend errors pass (B, A) when (A, B) exists
+**Critical design**: Relationships are **directed** since migration `0006`: `from_id` is *[kind]* of `to_id`.
+- At most one edge per pair (either direction), checked by `pair_exists()` in [commands.rs](src-tauri/src/commands.rs), not by the schema
+- Kinds and their reciprocal labels live in [src/lib/api.js](src/lib/api.js) (`relationshipKinds`, `directionalKinds`, `reciprocalKinds`)
+- `family_members` stores both directions; `person_id` is *[relation_type]* of `family_id`. Adding a member also creates a graph edge; both happen in one transaction
 
 ### Visualization (Cytoscape.js)
 
 - **Component**: [src/lib/Graph.svelte](src/lib/Graph.svelte) renders nodes (colored circles) and edges (width = relationship strength)
-- **Layout**: Force-directed ("cose") with animation on refresh
+- **Layout**: Force-directed ("cose"); only re-runs when nodes or edges are added/removed. `sync()` updates everything else in place
 - **Events**: Node/edge/canvas taps dispatch callbacks to [src/App.svelte](src/App.svelte) for selection and connection flow
-- **Gotcha**: Cytoscape layout re-runs on every `getGraph()` refresh; consider layout caching for >5k relationships
 
 ---
 
@@ -78,14 +70,15 @@ relationships: id, from_id, to_id, kind, strength, note, created_at
 | **Errors** | German error messages in Rust | Hardcoded; plan for i18n if needed |
 | **Forms** | Save = commit immediately; no drafts | Closing form = lose unsaved edits (by design) |
 | **Connection mode** | Two-step: select first node → select second node → add edge | See [src/App.svelte](src/App.svelte) `connectMode` logic |
-| **Relationship normalization** | `from_id < to_id` always | [commands.rs](src-tauri/src/commands.rs) `normalize_pair()` enforces this |
+| **Form state** | Forms/modals are re-created per record via `{#key id}` | Do not reset fields in `$effect`: a refresh would discard unsaved input |
+| **Destructive actions** | Use [ConfirmButton.svelte](src/lib/ConfirmButton.svelte) | Deleting a person cascades |
 
 ---
 
 ## Common Gotchas
 
 1. **sqlx::migrate! macro fails** → Ensure [src-tauri/migrations/](src-tauri/migrations/) exists with .sql files. May need `cargo sqlx database create`.
-2. **Duplicate edges** → Frontend must normalize (A, B) to ensure from_id < to_id before calling backend; UNIQUE constraint will reject violators.
+2. **Images / external hosts** → Static files belong in `public/` (otherwise missing in release builds); new external hosts must be added to the CSP in [tauri.conf.json](src-tauri/tauri.conf.json).
 3. **Port :1420 conflict** → Check if another process uses :1420 or set `VITE_PORT` env var.
 4. **Cytoscape layout stutter** → On >5k relationships, layout animation may lag. Consider `animate: false` or incremental updates.
 5. **Tauri prerequisites missing** → Windows: Visual C++ build tools required. macOS/Linux: see [v2.tauri.app](https://v2.tauri.app/start/prerequisites/).
@@ -112,8 +105,8 @@ relationships: id, from_id, to_id, kind, strength, note, created_at
 
 - **Safe to refactor**: Frontend state is centralized in [src/App.svelte](src/App.svelte) — can extract components or stores safely
 - **API layer is flexible**: [src/lib/api.js](src/lib/api.js) can cache, validate, or queue calls without affecting Rust backend
-- **Database constraints are reliable**: Schema enforces `UNIQUE`, `CHECK`, and `FOREIGN KEY` — trust the schema, don't duplicate validation in app logic
-- **No tests yet**: Good opportunity to add Rust integration tests (for db.rs) and E2E tests (for Graph.svelte workflows)
+- **Database constraints are reliable**: Schema enforces `CHECK` and `FOREIGN KEY`; pair uniqueness of relationships is app logic
+- **Tests**: `pnpm test` (frontend logic) and `cargo test` in `src-tauri/` (family logic on in-memory SQLite); no E2E tests yet
 - **Scaling consideration**: Full `getGraph()` after each mutation is N+1 safe but may slow with 10k+ relationships; consider cursor-based incremental queries
 
 ---
@@ -122,8 +115,6 @@ relationships: id, from_id, to_id, kind, strength, note, created_at
 
 - ❌ Tauri window won't open? → Check Tauri prerequisites and system dependencies
 - ❌ `sqlx::migrate!` macro error? → Verify [src-tauri/migrations/](src-tauri/migrations/) exists; try `cargo sqlx database create`
-- ❌ Duplicate relationships appearing? → Check that frontend normalizes (from_id, to_id) before calling backend
-- ❌ Graph layout jittery? → Consider disabling Cytoscape animation or implementing incremental layout
 - ❌ Graph not updating after CRUD? → Ensure backend returns updated state; frontend calls `getGraph()` after mutations
 
 ---

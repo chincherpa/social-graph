@@ -28,15 +28,26 @@
   const selectedEdge = $derived(relationships.find((r) => r.id === selectedEdgeId) ?? null);
   const centerPersonId = $derived(people.find((p) => p.is_center)?.id ?? null);
 
-  async function refresh() {
+  // Führt eine Backend-Aktion aus und zeigt Fehler zentral an.
+  // Gibt zurück, ob sie erfolgreich war (damit Formulare bei Fehlern offen bleiben).
+  async function run(action) {
     try {
-      const graph = await api.getGraph();
-      people = graph.people;
-      relationships = graph.relationships;
+      error = "";
+      await action();
+      return true;
     } catch (e) {
       error = String(e);
+      return false;
     }
   }
+
+  async function loadGraph() {
+    const graph = await api.getGraph();
+    people = graph.people;
+    relationships = graph.relationships;
+  }
+
+  const refresh = () => run(loadGraph);
 
   onMount(refresh);
 
@@ -63,29 +74,31 @@
     showNewPersonForm = false;
   }
 
-  async function savePerson(payload) {
-    try {
+  function savePerson(payload) {
+    return run(async () => {
       if (payload.id) {
         await api.updatePerson(payload);
       } else {
         await api.addPerson(payload);
-        selectedPersonId = null;
       }
       showNewPersonForm = false;
-      await refresh();
-    } catch (e) {
-      error = String(e);
-    }
+      await loadGraph();
+    });
   }
 
-  async function deletePerson(id) {
-    try {
+  function deletePerson(id) {
+    return run(async () => {
       await api.deletePerson(id);
       selectedPersonId = null;
-      await refresh();
-    } catch (e) {
-      error = String(e);
-    }
+      await loadGraph();
+    });
+  }
+
+  function setCenterPerson(id) {
+    return run(async () => {
+      await api.setCenterPerson(id);
+      await loadGraph();
+    });
   }
 
   // ---------- Beziehungen ----------
@@ -115,51 +128,43 @@
       connectSource = null;
       return;
     }
-    try {
+    const personA = connectSource;
+    connectSource = null;
+    await run(async () => {
       const rel = await api.addRelationship({
-        personA: connectSource,
+        personA,
         personB: id,
         kind: "kennt",
         strength: 3,
         note: null,
       });
       connectMode = false;
-      connectSource = null;
-      await refresh();
-      selectedEdgeId = rel.id;
-    } catch (e) {
-      error = String(e);
-      connectSource = null;
-    }
+      await loadGraph();
+      handleEdgeClick(rel.id);
+    });
   }
 
-  async function saveRelationship(payload) {
-    try {
+  function saveRelationship(payload) {
+    return run(async () => {
       await api.updateRelationship(payload);
       selectedEdgeId = null;
-      await refresh();
-    } catch (e) {
-      error = String(e);
-    }
+      await loadGraph();
+    });
   }
 
-  async function swapRelationship(id) {
-    try {
+  function swapRelationship(id) {
+    return run(async () => {
       await api.swapRelationshipDirection(id);
-      await refresh();
-    } catch (e) {
-      error = String(e);
-    }
+      await loadGraph();
+    });
   }
 
-  async function deleteRelationship(id) {
-    try {
+  function deleteRelationship(id) {
+    return run(async () => {
       await api.deleteRelationship(id);
       selectedEdgeId = null;
-      await refresh();
-    } catch (e) {
-      error = String(e);
-    }
+      await loadGraph();
+    });
   }
 
   function closeAllPanels() {
@@ -185,7 +190,7 @@
   </header>
 
   {#if error}
-    <div class="error" onclick={() => (error = "")}>{error} (klicken zum Schließen)</div>
+    <button type="button" class="error" onclick={() => (error = "")}>{error} (klicken zum Schließen)</button>
   {/if}
 
   <div class="layout">
@@ -218,31 +223,38 @@
             onClose={() => (showUpcoming = false)}
           />
         {:else if selectedEdge}
-          <EdgeForm
-            relationship={selectedEdge}
-            {peopleById}
-            onSave={saveRelationship}
-            onDelete={deleteRelationship}
-            onSwap={swapRelationship}
-            onClose={() => (selectedEdgeId = null)}
-          />
+          {#key selectedEdge.id}
+            <EdgeForm
+              relationship={selectedEdge}
+              {peopleById}
+              onSave={saveRelationship}
+              onDelete={deleteRelationship}
+              onSwap={swapRelationship}
+              onClose={() => (selectedEdgeId = null)}
+            />
+          {/key}
         {/if}
       </div>
     {/if}
   </div>
 
-  <PersonModal
-    person={selectedPerson}
-    {people}
-    {relationships}
-    {peopleById}
-    onSave={savePerson}
-    onDelete={deletePerson}
-    onClose={() => (selectedPersonId = null)}
-    onChange={refresh}
-    onSelectPerson={handleNodeClick}
-    onSelectEdge={handleEdgeClick}
-  />
+  {#if selectedPerson}
+    {#key selectedPerson.id}
+      <PersonModal
+        person={selectedPerson}
+        {people}
+        {relationships}
+        {peopleById}
+        onSave={savePerson}
+        onDelete={deletePerson}
+        onClose={() => (selectedPersonId = null)}
+        onChange={refresh}
+        onSetCenter={setCenterPerson}
+        onSelectPerson={handleNodeClick}
+        onSelectEdge={handleEdgeClick}
+      />
+    {/key}
+  {/if}
 </main>
 
 <style>
@@ -305,6 +317,13 @@
     overflow-y: auto;
   }
   .error {
+    /* über dem Personen-Modal (100), sonst wären Fehler dort unsichtbar */
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 200;
+    border: none;
+    font-family: inherit;
+    text-align: left;
     background: #fee2e2;
     color: #b91c1c;
     padding: 0.5rem 1.25rem;

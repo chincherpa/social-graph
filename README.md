@@ -24,6 +24,13 @@ beim ersten Start via `sqlx::migrate!` initialisiert.
 pnpm tauri build
 ```
 
+## Tests
+
+```bash
+pnpm test                      # Frontend-Logik (node --test)
+cd src-tauri && cargo test     # Familienlogik gegen In-Memory-SQLite
+```
+
 ## Architektur
 
 - **src-tauri/migrations/** – SQL-Migrationen (sqlx)
@@ -37,9 +44,10 @@ pnpm tauri build
 
 ## Beziehungsmodell
 
-Beziehungen sind **ungerichtet**: "A kennt B" = "B kennt A". Intern wird
-beim Speichern immer `from_id < to_id` normalisiert, damit es pro Paar nur
-einen Datensatz gibt (verhindert doppelte Kanten A→B und B→A).
+Beziehungen sind **gerichtet** gespeichert: `from_id` ist *[kind]* von `to_id`
+(z.B. "Anna ist Tochter von Bernd"). Bei Arten ohne Richtung ("kennt",
+"Kollege") spielt die Reihenfolge keine Rolle, sie werden ohne Pfeil gezeichnet.
+Pro Personenpaar gibt es höchstens eine Kante, das prüft das Rust-Backend.
 
 ## Bedienung
 
@@ -49,6 +57,7 @@ einen Datensatz gibt (verhindert doppelte Kanten A→B und B→A).
   die danach im Edge-Panel weiter bearbeitet werden kann
 - Klick auf einen **Knoten** öffnet das Bearbeiten-Panel für die Person
 - Klick auf eine **Kante** öffnet das Bearbeiten-Panel für die Beziehung
+- **Löschen** fragt nach: erst der zweite Klick löscht endgültig
 - Klick auf die **leere Fläche** schließt alle Panels
 
 ## Mögliche nächste Schritte
